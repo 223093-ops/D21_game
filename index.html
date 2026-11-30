@@ -21,7 +21,7 @@
 
         body {
             font-family: 'MURECHO', sans-serif;
-            touch-action: manipulation;
+            touch-action: none;
             overflow: hidden;
             background-color: #38bdf8;
             margin: 0;
@@ -239,12 +239,12 @@
 
         // BUILDINGS & DECORATIONS
         const BUILDINGS = {
-            cow_barn: { id: 'cow_barn', name: '牛さん小屋', icon: '🐮', price: 70, unlockLv: 1, desc: '小麦をあげて牛乳をゲット' },
-            chicken_coop: { id: 'chicken_coop', name: 'にわとり小屋', icon: '🐔', price: 80, unlockLv: 1, desc: '小麦かニンジンでタマゴをゲット' },
-            pig_pen: { id: 'pig_pen', name: 'ぶたさん小屋', icon: '🐷', price: 90, unlockLv: 1, desc: 'ニンジンをあげてハムをゲット' },
-            bakery: { id: 'bakery', name: 'うさぎ厨房', icon: '🥖', price: 120, limit: 1, unlockLv: 1, desc: '料理や加工品を作る施設' },
-            flower_bed: { id: 'flower_bed', name: 'お花畑', icon: '🌸', price: 25, desc: '島を華やかに彩るデコ' },
-            windmill: { id: 'windmill', name: '小さな風車', icon: '風', price: 180, unlockLv: 2, desc: '風でくるくる回る風車の飾り' }
+            cow_barn: { id: 'cow_barn', name: '白柵の牛さん牧場', icon: '🐮', price: 70, unlockLv: 1, desc: '小麦をあげて牛乳をゲット' },
+            chicken_coop: { id: 'chicken_coop', name: '緑柵のにわとり牧場', icon: '🐔', price: 80, unlockLv: 1, desc: '小麦かニンジンでタマゴをゲット' },
+            pig_pen: { id: 'pig_pen', name: '黄柵のぶたさん牧場', icon: '🐷', price: 90, unlockLv: 1, desc: 'ニンジンをあげてハムをゲット' },
+            bakery: { id: 'bakery', name: '石窯ベーカリー厨房', icon: '🥖', price: 120, limit: 1, unlockLv: 1, desc: '料理やパンを作る赤い屋根の工房' },
+            flower_bed: { id: 'flower_bed', name: 'お花生け垣＆カフェ', icon: '🌺', price: 25, desc: '赤いパラソルと薔薇の生け垣デコ' },
+            windmill: { id: 'windmill', name: '公園ブランコ＆大木', icon: '🌳', price: 60, unlockLv: 1, desc: '緑豊かな木とカラフルブランコ' }
         };
 
         // RABBIT FRIENDS COLOR PRESETS
@@ -275,7 +275,8 @@
             grid: [],
             catOrders: [],
             soundEnabled: true,
-            buildingToPlace: null
+            buildingToPlace: null,
+            movingBuilding: null
         };
 
         // PLAYER RABBIT AVATAR STATE
@@ -300,6 +301,9 @@
 
         // CAMERA PAN & ZOOM
         let camera = { x: 0, y: 0, zoom: 1 };
+        let isDragging = false;
+        let dragMoved = false;
+        let dragStart = { x: 0, y: 0 };
         let activeShopTab = 'seeds';
         let selectedTile = null;
         let soundSynth = null;
@@ -353,13 +357,17 @@
             for (let r = 0; r < GRID_SIZE; r++) {
                 let row = [];
                 for (let c = 0; c < GRID_SIZE; c++) {
-                    const distFromCenter = Math.hypot(r - GRID_SIZE/2 + 0.5, c - GRID_SIZE/2 + 0.5);
-                    let type = distFromCenter <= 4.2 ? 'grass' : 'water';
+                    // 画像のような手前に川（海）が流れる豊かな緑の箱庭アイランド
+                    let type = (r <= 9 && c <= 9) ? 'grass' : 'water';
                     
                     row.push({
                         r, c,
                         type: type,
+                        path: null, // 'sand' | 'brick'
                         building: null,
+                        isSubTile: false,
+                        parentR: null,
+                        parentC: null,
                         crop: null,
                         animal: null
                     });
@@ -367,29 +375,95 @@
                 gameState.grid.push(row);
             }
 
-            // Starter setups with multiple animal buildings
-            gameState.grid[5][5].building = 'plot';
-            gameState.grid[5][6].building = 'plot';
-            gameState.grid[6][5].building = 'plot';
-            gameState.grid[6][6].building = 'plot';
+            // 画像のようなクリーム色のお散歩道（小道）を十字に配置
+            for (let i = 0; i <= 9; i++) {
+                gameState.grid[4][i].path = 'sand';
+                gameState.grid[i][4].path = 'sand';
+            }
 
-            // Multiple animal barns placed across the island!
-            gameState.grid[3][3].building = 'cow_barn';
-            gameState.grid[4][5].building = 'cow_barn';
-            
-            gameState.grid[4][6].building = 'chicken_coop';
-            gameState.grid[7][4].building = 'chicken_coop';
+            // 左下エリア：畑（作物エリア）
+            gameState.grid[6][1].building = 'plot';
+            gameState.grid[6][2].building = 'plot';
+            gameState.grid[7][1].building = 'plot';
+            gameState.grid[7][2].building = 'plot';
 
-            gameState.grid[3][5].building = 'pig_pen';
-            gameState.grid[7][7].building = 'pig_pen';
+            // 画像右上エリアの牧場配置を再現：白柵の牛牧場・緑柵の鶏牧場・黄柵の豚牧場 (2x2サイズ)
+            placeLargeBuilding(0, 6, 'cow_barn', { state: 'idle' });
+            placeLargeBuilding(2, 6, 'chicken_coop', { state: 'ready' }); // 最初から卵が収穫できる状態に！
+            placeLargeBuilding(5, 7, 'pig_pen', { state: 'idle' });
 
-            gameState.grid[4][4].building = 'bakery';
-            gameState.grid[6][4].building = 'windmill';
+            // 画像左上〜中央エリアの施設＆デコレーション再現
+            placeLargeBuilding(1, 1, 'bakery');          // 左上：赤い屋根のベーカリー＆石窯厨房
+            gameState.grid[5][2].building = 'flower_bed'; // 中央：赤いパラソルのオープンカフェ＆薔薇生け垣
+            gameState.grid[5][5].building = 'windmill';   // 中央右：公園ブランコ＆大きな木
+            gameState.grid[8][6].building = 'flower_bed'; // 手前：薔薇生け垣＆ベンチ
 
             // Spawn initial cat orders
             spawnCatOrder();
             spawnCatOrder();
             updateRabbitCountUI();
+        }
+
+        const LARGE_BUILDINGS = ['cow_barn', 'chicken_coop', 'pig_pen'];
+
+        function canPlaceBuilding(r, c, buildingId) {
+            const isLarge = LARGE_BUILDINGS.includes(buildingId);
+            const size = isLarge ? 2 : 1;
+            for (let dr = 0; dr < size; dr++) {
+                for (let dc = 0; dc < size; dc++) {
+                    const nr = r + dr, nc = c + dc;
+                    if (nr < 0 || nr >= GRID_SIZE || nc < 0 || nc >= GRID_SIZE) return false;
+                    const t = gameState.grid[nr][nc];
+                    if (t.type !== 'grass' || t.building !== null || t.isSubTile) return false;
+                }
+            }
+            return true;
+        }
+
+        function placeLargeBuilding(r, c, buildingId, animalData = null) {
+            const isLarge = LARGE_BUILDINGS.includes(buildingId);
+            const rootTile = gameState.grid[r][c];
+            rootTile.building = buildingId;
+            rootTile.isSubTile = false;
+            rootTile.parentR = r;
+            rootTile.parentC = c;
+            if (animalData) rootTile.animal = animalData;
+
+            if (isLarge) {
+                for (let dr = 0; dr < 2; dr++) {
+                    for (let dc = 0; dc < 2; dc++) {
+                        if (dr === 0 && dc === 0) continue;
+                        const sub = gameState.grid[r + dr][c + dc];
+                        sub.building = buildingId;
+                        sub.isSubTile = true;
+                        sub.parentR = r;
+                        sub.parentC = c;
+                    }
+                }
+            }
+        }
+
+        function clearBuildingAt(r, c) {
+            const tile = gameState.grid[r][c];
+            const rootR = tile.isSubTile ? tile.parentR : r;
+            const rootC = tile.isSubTile ? tile.parentC : c;
+            const rootTile = gameState.grid[rootR][rootC];
+            const isLarge = LARGE_BUILDINGS.includes(rootTile.building);
+            const size = isLarge ? 2 : 1;
+
+            for (let dr = 0; dr < size; dr++) {
+                for (let dc = 0; dc < size; dc++) {
+                    const t = gameState.grid[rootR + dr][rootC + dc];
+                    if (t) {
+                        t.building = null;
+                        t.isSubTile = false;
+                        t.parentR = null;
+                        t.parentC = null;
+                        t.crop = null;
+                        t.animal = null;
+                    }
+                }
+            }
         }
 
         function spawnCatOrder() {
@@ -541,8 +615,8 @@
 
         function recenterCamera() {
             camera.x = canvas.width / 2;
-            camera.y = canvas.height / 3.8;
-            camera.zoom = 1;
+            camera.y = canvas.height / 4.2;
+            camera.zoom = Math.min(1.05, Math.max(0.75, canvas.width / 900));
         }
 
         function isoToScreen(r, c) {
@@ -580,149 +654,455 @@
             }
         }
 
-        let gameFrame = 0;
+        // 「星の島のにゃんこ」らしい透明感のある青い海＆キラキラ波紋背景
+        function drawOceanBackground() {
+            const w = canvas.width;
+            const h = canvas.height;
+            const z = camera.zoom;
 
-        function renderGame() {
-            gameFrame++;
-            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            // エメラルド〜コバルトブルーの南国の海グラデーション
+            const seaGrad = ctx.createLinearGradient(0, 0, w, h);
+            seaGrad.addColorStop(0, '#38bdf8');
+            seaGrad.addColorStop(0.5, '#0ea5e9');
+            seaGrad.addColorStop(1, '#0284c7');
+            ctx.fillStyle = seaGrad;
+            ctx.fillRect(0, 0, w, h);
 
-            // Water ocean background
-            ctx.fillStyle = '#38bdf8';
-            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            // 海面の光のゆらめき（コースティクス風の淡い水色ライン）
+            ctx.save();
+            const waveShift = Math.sin(gameFrame * 0.025) * 14 * z;
+            ctx.strokeStyle = 'rgba(224, 242, 254, 0.25)';
+            ctx.lineWidth = 2.5 * z;
+            for (let i = -3; i < 12; i++) {
+                const wy = i * 68 * z + waveShift;
+                ctx.beginPath();
+                ctx.moveTo(-40, wy);
+                ctx.quadraticCurveTo(w * 0.3, wy - 20 * z, w * 0.6, wy + 10 * z);
+                ctx.quadraticCurveTo(w * 0.85, wy + 25 * z, w + 40, wy - 5 * z);
+                ctx.stroke();
+            }
+            ctx.restore();
+        }
 
-            // Update Player Rabbit Movement
-            updatePlayerMovement();
+        // 砂浜・土の崖・豊かな芝生の「箱庭アイランド」ベース描画
+        function drawHoshinoIslandBase() {
+            const z = camera.zoom;
+            const w = TILE_WIDTH * z;
+            const h = TILE_HEIGHT * z;
 
-            // Update Island Rabbit Friends AI
-            updateRabbitFriendsAI();
-
-            // Render Map Tiles
+            // 1. 浅瀬の波打ち際（エメラルドグリーンの海辺）
             for (let r = 0; r < GRID_SIZE; r++) {
                 for (let c = 0; c < GRID_SIZE; c++) {
-                    const tile = gameState.grid[r][c];
-                    const { x, y } = isoToScreen(r, c);
+                    if (gameState.grid[r][c].type === 'grass') {
+                        const pos = isoToScreen(r, c);
+                        const cy = pos.y + h / 2;
+                        const ripple = Math.sin(gameFrame * 0.06 + r + c) * 3 * z;
 
-                    if (tile.type === 'water') {
-                        // Water tile
-                        const wave = Math.sin(gameFrame * 0.05 + r + c) * 2;
-                        drawTilePolygon(x, y + wave, '#0284c7', '#0369a1');
-
-                        if (isWaterAdjacentToGrass(r, c)) {
-                            ctx.fillStyle = 'rgba(255, 255, 255, 0.7)';
-                            ctx.font = `bold ${10 * camera.zoom}px sans-serif`;
-                            ctx.textAlign = 'center';
-                            ctx.fillText('🌊 開拓', x, y + 16 * camera.zoom);
-                        }
-                        continue;
-                    }
-
-                    // Grass tile
-                    const isEven = (r + c) % 2 === 0;
-                    drawTilePolygon(x, y, isEven ? '#86efac' : '#4ade80', '#22c55e');
-
-                    // Highlight selected tile
-                    if (selectedTile && selectedTile.r === r && selectedTile.c === c) {
-                        drawTilePolygon(x, y, 'rgba(254, 240, 138, 0.6)', '#f59e0b');
-                    }
-
-                    // Render Building / Soil Plot
-                    if (tile.building === 'plot') {
-                        const w = TILE_WIDTH * camera.zoom * 0.72;
-                        const h = TILE_HEIGHT * camera.zoom * 0.72;
-                        ctx.fillStyle = '#854d0e';
+                        // 浅瀬のターコイズブルー
+                        ctx.fillStyle = 'rgba(103, 232, 249, 0.45)';
                         ctx.beginPath();
-                        ctx.ellipse(x, y + h/2, w/2, h/2, 0, 0, Math.PI * 2);
+                        ctx.ellipse(pos.x, cy + 16 * z, w * 0.72 + ripple, h * 0.72 + ripple * 0.5, 0, 0, Math.PI * 2);
                         ctx.fill();
-
-                        if (tile.crop) {
-                            const elapsed = (Date.now() - tile.crop.plantedAt) / 1000;
-                            const isReady = elapsed >= tile.crop.growTime;
-                            const cropDef = ITEMS[tile.crop.id];
-
-                            ctx.textAlign = 'center';
-                            ctx.font = `${22 * camera.zoom}px sans-serif`;
-
-                            if (isReady) {
-                                const bounceY = Math.sin(gameFrame * 0.1) * 3;
-                                ctx.fillText(cropDef.icon, x, y + 10 * camera.zoom + bounceY);
-                                ctx.fillStyle = '#fbbf24';
-                                ctx.beginPath();
-                                ctx.arc(x + 12 * camera.zoom, y - 6 * camera.zoom, 5 * camera.zoom, 0, Math.PI * 2);
-                                ctx.fill();
-                            } else {
-                                ctx.fillText('🌱', x, y + 10 * camera.zoom);
-                            }
-                        }
-                    } else if (tile.building === 'cow_barn') {
-                        // Render Cow Barn with Multiple Full-Body Cows
-                        drawBarnStructure(x, y, '#fef08a', '#eab308');
-                        drawFullBodyCow(x - 12 * camera.zoom, y + 2 * camera.zoom, 0.8 * camera.zoom, gameFrame, 1);
-                        drawFullBodyCow(x + 10 * camera.zoom, y + 8 * camera.zoom, 0.75 * camera.zoom, gameFrame + 20, -1);
-                        renderAnimalStatus(tile, x, y, '🥛✨', '牛乳');
-                    } else if (tile.building === 'chicken_coop') {
-                        // Render Chicken Coop with Multiple Full-Body Chickens
-                        drawBarnStructure(x, y, '#fed7aa', '#f97316');
-                        drawFullBodyChicken(x - 12 * camera.zoom, y + 6 * camera.zoom, 0.8 * camera.zoom, gameFrame, 1);
-                        drawFullBodyChicken(x + 8 * camera.zoom, y + 4 * camera.zoom, 0.75 * camera.zoom, gameFrame + 15, -1);
-                        drawFullBodyChicken(x, y + 10 * camera.zoom, 0.65 * camera.zoom, gameFrame + 30, 1);
-                        renderAnimalStatus(tile, x, y, '🥚✨', 'たまご');
-                    } else if (tile.building === 'pig_pen') {
-                        // Render Pig Pen with Multiple Full-Body Pigs
-                        drawBarnStructure(x, y, '#fbcfe8', '#ec4899');
-                        drawFullBodyPig(x - 10 * camera.zoom, y + 5 * camera.zoom, 0.8 * camera.zoom, gameFrame, 1);
-                        drawFullBodyPig(x + 10 * camera.zoom, y + 8 * camera.zoom, 0.75 * camera.zoom, gameFrame + 25, -1);
-                        renderAnimalStatus(tile, x, y, '🥓✨', 'ハム');
-                    } else if (tile.building === 'bakery') {
-                        ctx.textAlign = 'center';
-                        ctx.font = `${32 * camera.zoom}px sans-serif`;
-                        ctx.fillText('🥖', x, y + 12 * camera.zoom);
-                    } else if (tile.building === 'flower_bed') {
-                        ctx.textAlign = 'center';
-                        ctx.font = `${22 * camera.zoom}px sans-serif`;
-                        ctx.fillText('🌸', x, y + 10 * camera.zoom);
-                    } else if (tile.building === 'windmill') {
-                        ctx.textAlign = 'center';
-                        ctx.font = `${32 * camera.zoom}px sans-serif`;
-                        ctx.fillText('風', x, y + 12 * camera.zoom);
                     }
                 }
             }
 
-            // Render NPC Rabbit Friends
-            rabbitFriends.forEach(friend => {
-                const { x, y } = isoToScreen(friend.r, friend.c);
-                drawBipedalRabbit(x, y + 10 * camera.zoom, 0.85 * camera.zoom, friend.facing, friend.animCycle, friend.isWalking, false, RABBIT_COLORS[friend.colorKey] || RABBIT_COLORS.white);
-            });
+            // 2. 砂浜レイヤー（クリーム色の柔らかいビーチ）
+            for (let r = 0; r < GRID_SIZE; r++) {
+                for (let c = 0; c < GRID_SIZE; c++) {
+                    if (gameState.grid[r][c].type === 'grass') {
+                        const pos = isoToScreen(r, c);
+                        const cy = pos.y + h / 2;
+                        ctx.fillStyle = '#fde68a';
+                        ctx.beginPath();
+                        ctx.ellipse(pos.x, cy + 12 * z, w * 0.6, h * 0.6, 0, 0, Math.PI * 2);
+                        ctx.fill();
+                    }
+                }
+            }
 
-            // Render Player Rabbit Avatar
-            const playerPos = isoToScreen(playerRabbit.r, playerRabbit.c);
-            drawBipedalRabbit(
-                playerPos.x, 
-                playerPos.y + 10 * camera.zoom, 
-                1.0 * camera.zoom, 
-                playerRabbit.facing, 
-                playerRabbit.animCycle, 
-                playerRabbit.isWalking, 
-                playerRabbit.actionAnimTimer > 0, 
-                RABBIT_COLORS[playerRabbit.colorKey] || RABBIT_COLORS.white
-            );
+            // 3. 土の崖（島の立体的な厚み・茶色の土壁）
+            const cliffDepth = 14 * z;
+            for (let r = 0; r < GRID_SIZE; r++) {
+                for (let c = 0; c < GRID_SIZE; c++) {
+                    if (gameState.grid[r][c].type === 'grass') {
+                        const pos = isoToScreen(r, c);
+                        // 左下手前の崖面
+                        ctx.fillStyle = '#b47b44';
+                        ctx.beginPath();
+                        ctx.moveTo(pos.x - w / 2, pos.y + h / 2);
+                        ctx.lineTo(pos.x, pos.y + h);
+                        ctx.lineTo(pos.x, pos.y + h + cliffDepth);
+                        ctx.lineTo(pos.x - w / 2, pos.y + h / 2 + cliffDepth);
+                        ctx.closePath();
+                        ctx.fill();
 
-            requestAnimationFrame(renderGame);
-        }
+                        // 右下手前の崖面（少し濃い陰影）
+                        ctx.fillStyle = '#925e2e';
+                        ctx.beginPath();
+                        ctx.moveTo(pos.x, pos.y + h);
+                        ctx.lineTo(pos.x + w / 2, pos.y + h / 2);
+                        ctx.lineTo(pos.x + w / 2, pos.y + h / 2 + cliffDepth);
+                        ctx.lineTo(pos.x, pos.y + h + cliffDepth);
+                        ctx.closePath();
+                        ctx.fill();
+                    }
+                }
+            }
 
-        function drawBarnStructure(x, y, roofColor, strokeColor) {
+            // 4. 鮮やかな黄緑〜緑の芝生上面＆お散歩道（小道）
+            for (let r = 0; r < GRID_SIZE; r++) {
+                for (let c = 0; c < GRID_SIZE; c++) {
+                    const tile = gameState.grid[r][c];
+                    const pos = isoToScreen(r, c);
+
+                    if (tile.type === 'water') {
+                        if (isWaterAdjacentToGrass(r, c)) {
+                            drawTilePolygon(pos.x, pos.y, 'rgba(255, 255, 255, 0.22)', 'rgba(255, 255, 255, 0.65)');
+                        }
+                        continue;
+                    }
+
+                    // 芝生の自然な市松グラデーション（本家の鮮やかなライトグリーン）
+                    const isEven = (r + c) % 2 === 0;
+                    const grassColor = isEven ? '#84cc16' : '#76bd12';
+                    drawTilePolygon(pos.x, pos.y, grassColor, 'rgba(163, 230, 53, 0.35)');
+
+                    // お散歩道（クリーム色の砂利道）
+                    if (tile.path === 'sand') {
+                        drawTilePolygon(pos.x, pos.y, '#fef3c7', '#fde68a');
+                        // 小道の端の小さな石粒アクセント
+                        ctx.fillStyle = '#d97706';
+                        ctx.beginPath();
+                        ctx.arc(pos.x - 8 * z, pos.y + h * 0.45, 1.2 * z, 0, Math.PI * 2);
+                        ctx.arc(pos.x + 10 * z, pos.y + h * 0.55, 1.1 * z, 0, Math.PI * 2);
+                        ctx.fill();
+                    }
+
+                    // 畑（ふかふかの耕した土）
+                    if (tile.building === 'plot') {
+                        const cx = pos.x;
+                        const cy = pos.y + h / 2;
+                        ctx.save();
+                        ctx.fillStyle = '#92400e';
+                        ctx.strokeStyle = '#78350f';
+                        ctx.lineWidth = 1.5 * z;
+                        ctx.beginPath();
+                        ctx.roundRect(cx - 19 * z, cy - 9 * z, 38 * z, 18 * z, 5 * z);
+                        ctx.fill();
+                        ctx.stroke();
+
+                        // 畝（うね）のライン
+                        ctx.strokeStyle = '#b45309';
+                        ctx.lineWidth = 1.5 * z;
+                        ctx.beginPath();
+                        ctx.moveTo(cx - 13 * z, cy - 3 * z);
+                        ctx.lineTo(cx + 13 * z, cy - 3 * z);
+                        ctx.moveTo(cx - 13 * z, cy + 3 * z);
+                        ctx.lineTo(cx + 13 * z, cy + 3 * z);
+                        ctx.stroke();
+                        ctx.restore();
+                    }
+                }
+            }
+
+            // 5. 小道の階段アクセント（画像中央上にある木の階段を再現）
+            const stairPos = isoToScreen(4, 3);
             ctx.save();
-            ctx.fillStyle = '#fef3c7';
-            ctx.strokeStyle = strokeColor;
-            ctx.lineWidth = 1.5;
-            ctx.beginPath();
-            ctx.ellipse(x, y + 10 * camera.zoom, 24 * camera.zoom, 12 * camera.zoom, 0, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.stroke();
+            ctx.translate(stairPos.x, stairPos.y + h * 0.5);
+            ctx.scale(z, z);
+            ctx.fillStyle = '#b45309';
+            for (let s = -2; s <= 2; s++) {
+                ctx.fillRect(-10, s * 3.5, 20, 2.2);
+            }
             ctx.restore();
         }
 
-        // Full Body Cow Vector Drawing
+        // 画像左上の「赤い屋根のベーカリー＆パン焼き石窯工房」
+        function drawHoshinoBakeryComplex(x, y, z) {
+            ctx.save();
+            ctx.translate(x, y);
+            ctx.scale(z, z);
+
+            // レンガ＆タイル敷きのテラス床
+            ctx.fillStyle = '#fed7aa';
+            ctx.strokeStyle = '#fb923c';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(0, -24);
+            ctx.lineTo(48, 0);
+            ctx.lineTo(0, 24);
+            ctx.lineTo(-48, 0);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+
+            // 奥の「赤い屋根のベーカリーハウス」
+            ctx.save();
+            ctx.translate(-14, -6);
+
+            // 白い壁
+            ctx.fillStyle = '#fffbeb';
+            ctx.strokeStyle = '#d97706';
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.roundRect(-18, -22, 36, 24, 4);
+            ctx.fill();
+            ctx.stroke();
+
+            // 赤いキノコ風の可愛い屋根（白い水玉模様付き）
+            ctx.fillStyle = '#ef4444';
+            ctx.beginPath();
+            ctx.moveTo(-22, -20);
+            ctx.quadraticCurveTo(0, -38, 22, -20);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath();
+            ctx.arc(-8, -25, 2.5, 0, Math.PI * 2);
+            ctx.arc(7, -24, 2.2, 0, Math.PI * 2);
+            ctx.arc(0, -29, 2, 0, Math.PI * 2);
+            ctx.fill();
+
+            // 煙突からモクモク白い煙
+            const smokeY = (gameFrame * 0.4) % 16;
+            ctx.fillStyle = `rgba(255, 255, 255, ${0.85 - smokeY / 20})`;
+            ctx.beginPath();
+            ctx.arc(10, -34 - smokeY, 4 + smokeY * 0.2, 0, Math.PI * 2);
+            ctx.fill();
+
+            // ショーケースの焼きたてパン
+            ctx.fillStyle = '#f59e0b';
+            ctx.beginPath();
+            ctx.ellipse(-6, -4, 4, 2.5, 0, 0, Math.PI * 2);
+            ctx.ellipse(5, -4, 4, 2.5, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+
+            // 右側の「ドーム型のオレンジ石窯」（画像と同じ丸いパン窯）
+            ctx.save();
+            ctx.translate(18, 2);
+            ctx.fillStyle = '#f97316';
+            ctx.strokeStyle = '#c2410c';
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.arc(0, -6, 13, Math.PI, 0);
+            ctx.lineTo(13, 2);
+            ctx.lineTo(-13, 2);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+
+            // 窯の焚き口（オレンジの炎）
+            ctx.fillStyle = '#fef08a';
+            ctx.beginPath();
+            ctx.arc(0, 1, 5, Math.PI, 0);
+            ctx.fill();
+
+            // 石窯の煙突と煙
+            ctx.fillStyle = '#ea580c';
+            ctx.fillRect(-2, -23, 4, 6);
+            const smoke2 = ((gameFrame + 8) * 0.4) % 14;
+            ctx.fillStyle = `rgba(255, 255, 255, ${0.8 - smoke2 / 18})`;
+            ctx.beginPath();
+            ctx.arc(0, -26 - smoke2, 3.5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+
+            ctx.restore();
+        }
+
+        // 画像中央の「赤いパラソルのオープンカフェ＆薔薇生け垣」
+        function drawHoshinoRoseCafe(x, y, z) {
+            ctx.save();
+            ctx.translate(x, y);
+            ctx.scale(z, z);
+
+            // 薔薇の咲く緑の生け垣プランター
+            ctx.fillStyle = '#16a34a';
+            ctx.beginPath();
+            ctx.ellipse(0, 5, 22, 11, 0, 0, Math.PI * 2);
+            ctx.fill();
+
+            // 赤い薔薇と黄色いお花
+            const flowers = [
+                { fx: -14, fy: 4, c: '#f43f5e' },
+                { fx: -6, fy: 8, c: '#facc15' },
+                { fx: 6, fy: 8, c: '#f43f5e' },
+                { fx: 14, fy: 4, c: '#fb7185' }
+            ];
+            flowers.forEach(fl => {
+                ctx.fillStyle = fl.c;
+                ctx.beginPath();
+                ctx.arc(fl.fx, fl.fy, 3, 0, Math.PI * 2);
+                ctx.fill();
+            });
+
+            // 白い丸テーブル＆椅子
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath();
+            ctx.ellipse(0, 1, 8, 4.5, 0, 0, Math.PI * 2);
+            ctx.fill();
+
+            // 赤いパラソル
+            ctx.strokeStyle = '#92400e';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(0, 1);
+            ctx.lineTo(0, -16);
+            ctx.stroke();
+
+            ctx.fillStyle = '#ef4444';
+            ctx.beginPath();
+            ctx.arc(0, -16, 13, Math.PI, 0);
+            ctx.closePath();
+            ctx.fill();
+
+            ctx.fillStyle = '#fef08a';
+            ctx.beginPath();
+            ctx.arc(0, -29, 2, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.restore();
+        }
+
+        // 画像中央右の「緑豊かな大木＆公園ブランコ」
+        function drawHoshinoParkSwing(x, y, z) {
+            ctx.save();
+            ctx.translate(x, y);
+            ctx.scale(z, z);
+
+            // カラフルな公園ブランコ
+            ctx.strokeStyle = '#ef4444';
+            ctx.lineWidth = 2.5;
+            ctx.beginPath();
+            ctx.moveTo(-18, 6); ctx.lineTo(-12, -14); ctx.lineTo(-6, 6);
+            ctx.moveTo(2, 6); ctx.lineTo(8, -14); ctx.lineTo(14, 6);
+            ctx.stroke();
+
+            ctx.strokeStyle = '#2563eb';
+            ctx.beginPath();
+            ctx.moveTo(-12, -14); ctx.lineTo(8, -14);
+            ctx.stroke();
+
+            // 揺れるブランコの座面
+            const swingX = Math.sin(gameFrame * 0.08) * 3;
+            ctx.strokeStyle = '#facc15';
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.moveTo(-4, -14); ctx.lineTo(-4 + swingX, -1);
+            ctx.moveTo(2, -14); ctx.lineTo(2 + swingX, -1);
+            ctx.stroke();
+            ctx.fillStyle = '#f97316';
+            ctx.fillRect(-6 + swingX, -2, 10, 3);
+
+            // 緑豊かな大木（左奥）
+            ctx.save();
+            ctx.translate(-14, -4);
+            ctx.fillStyle = '#78350f';
+            ctx.fillRect(-3, -12, 6, 14);
+
+            ctx.fillStyle = '#22c55e';
+            ctx.beginPath();
+            ctx.arc(0, -20, 14, 0, Math.PI * 2);
+            ctx.arc(-8, -16, 9, 0, Math.PI * 2);
+            ctx.arc(8, -16, 9, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.fillStyle = '#4ade80';
+            ctx.beginPath();
+            ctx.arc(-3, -24, 8, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+
+            ctx.restore();
+        }
+
+        // 画像右上そっくりの「囲い柵つき牧場（白柵の牛・緑柵の鶏・黄柵の豚）」
+        function drawRanchPenBack(x, y, groundColor, fenceColor) {
+            const z = camera.zoom;
+            ctx.save();
+
+            // 牧場の地面（白い砂地や牧草マット）
+            ctx.fillStyle = groundColor;
+            ctx.beginPath();
+            ctx.moveTo(x, y - 24 * z);
+            ctx.lineTo(x + 46 * z, y);
+            ctx.lineTo(x, y + 24 * z);
+            ctx.lineTo(x - 46 * z, y);
+            ctx.closePath();
+            ctx.fill();
+
+            // 奥の2辺の柵（白柵 / 緑柵 / 黄柵）
+            ctx.strokeStyle = fenceColor;
+            ctx.fillStyle = fenceColor;
+            ctx.lineWidth = 2.5 * z;
+            ctx.beginPath();
+            ctx.moveTo(x - 44 * z, y - 4 * z);
+            ctx.lineTo(x, y - 26 * z);
+            ctx.lineTo(x + 44 * z, y - 4 * z);
+            ctx.moveTo(x - 44 * z, y - 10 * z);
+            ctx.lineTo(x, y - 32 * z);
+            ctx.lineTo(x + 44 * z, y - 10 * z);
+            ctx.stroke();
+
+            // 奥の杭
+            const backPosts = [
+                { px: -44, py: -2 }, { px: -22, py: -13 },
+                { px: 0, py: -24 },
+                { px: 22, py: -13 }, { px: 44, py: -2 }
+            ];
+            backPosts.forEach(p => {
+                ctx.fillRect((x + p.px * z) - 2 * z, y + (p.py - 11) * z, 4 * z, 12 * z);
+            });
+
+            // 牧場隅の小さなエサ小屋（屋根付き）
+            ctx.fillStyle = '#fef3c7';
+            ctx.fillRect(x - 6 * z, y - 24 * z, 12 * z, 9 * z);
+            ctx.fillStyle = fenceColor;
+            ctx.beginPath();
+            ctx.moveTo(x - 9 * z, y - 24 * z);
+            ctx.lineTo(x, y - 31 * z);
+            ctx.lineTo(x + 9 * z, y - 24 * z);
+            ctx.closePath();
+            ctx.fill();
+
+            ctx.restore();
+        }
+
+        function drawRanchPenFrontFence(x, y, fenceColor) {
+            const z = camera.zoom;
+            ctx.save();
+            ctx.strokeStyle = fenceColor;
+            ctx.fillStyle = fenceColor;
+            ctx.lineWidth = 2.5 * z;
+
+            // 手前2辺の横木
+            ctx.beginPath();
+            ctx.moveTo(x - 44 * z, y - 2 * z);
+            ctx.lineTo(x, y + 20 * z);
+            ctx.lineTo(x + 44 * z, y - 2 * z);
+            ctx.moveTo(x - 44 * z, y - 8 * z);
+            ctx.lineTo(x, y + 14 * z);
+            ctx.lineTo(x + 44 * z, y - 8 * z);
+            ctx.stroke();
+
+            // 手前の杭
+            const frontPosts = [
+                { px: -44, py: 0 }, { px: -22, py: 11 },
+                { px: 0, py: 22 },
+                { px: 22, py: 11 }, { px: 44, py: 0 }
+            ];
+            frontPosts.forEach(p => {
+                ctx.fillRect((x + p.px * z) - 2 * z, y + (p.py - 11) * z, 4 * z, 12 * z);
+            });
+
+            ctx.restore();
+        }
+
+        // クレイ（粘土）風ぷっくり牛さん
         function drawFullBodyCow(cx, cy, scale, frame, facing) {
             ctx.save();
             ctx.translate(cx, cy);
@@ -730,68 +1110,233 @@
 
             const tailWiggle = Math.sin(frame * 0.15) * 4;
 
-            // Tail
-            ctx.strokeStyle = '#451a03';
-            ctx.lineWidth = 1.5;
+            // 足元の影
+            ctx.fillStyle = 'rgba(15, 23, 42, 0.14)';
+            ctx.beginPath();
+            ctx.ellipse(0, 5, 12, 4.5, 0, 0, Math.PI * 2);
+            ctx.fill();
+
+            // しっぽ
+            ctx.strokeStyle = '#78350f';
+            ctx.lineCap = 'round';
+            ctx.lineWidth = 1.8;
             ctx.beginPath();
             ctx.moveTo(-10, -4);
             ctx.quadraticCurveTo(-14, -8 + tailWiggle, -12, -12);
             ctx.stroke();
 
-            // Body
-            ctx.fillStyle = '#ffffff';
-            ctx.strokeStyle = '#1e293b';
-            ctx.lineWidth = 1;
+            // ぷっくりした体（グラデーション）
+            const bodyGrad = ctx.createRadialGradient(-2, -8, 2, 0, -5, 13);
+            bodyGrad.addColorStop(0, '#ffffff');
+            bodyGrad.addColorStop(1, '#e2e8f0');
+            ctx.fillStyle = bodyGrad;
             ctx.beginPath();
-            ctx.ellipse(0, -5, 12, 8, 0, 0, Math.PI * 2);
+            ctx.ellipse(0, -5, 12, 8.5, 0, 0, Math.PI * 2);
             ctx.fill();
-            ctx.stroke();
 
-            // Black Spots
-            ctx.fillStyle = '#0f172a';
+            // 黒いブチ模様
+            ctx.fillStyle = '#334155';
             ctx.beginPath();
             ctx.ellipse(-4, -6, 4, 3, 0.3, 0, Math.PI * 2);
             ctx.ellipse(3, -3, 3, 4, -0.2, 0, Math.PI * 2);
             ctx.fill();
 
-            // Udder
-            ctx.fillStyle = '#fbcfe8';
+            // 丸みのある足
+            ctx.fillStyle = '#475569';
             ctx.beginPath();
-            ctx.ellipse(0, -1, 3, 2, 0, 0, Math.PI * 2);
+            ctx.roundRect(-8, 1, 2.8, 5, 1.4);
+            ctx.roundRect(-3, 1, 2.8, 5, 1.4);
+            ctx.roundRect(3, 1, 2.8, 5, 1.4);
+            ctx.roundRect(7, 1, 2.8, 5, 1.4);
             ctx.fill();
 
-            // Legs
-            ctx.fillStyle = '#1e293b';
-            ctx.fillRect(-8, 1, 2.5, 5);
-            ctx.fillRect(-3, 1, 2.5, 5);
-            ctx.fillRect(3, 1, 2.5, 5);
-            ctx.fillRect(7, 1, 2.5, 5);
-
-            // Head
+            // 頭（ぷっくり立体）
             ctx.save();
             ctx.translate(9, -10);
-            ctx.fillStyle = '#ffffff';
+            const headGrad = ctx.createRadialGradient(-1, -2, 1, 0, 0, 6.5);
+            headGrad.addColorStop(0, '#ffffff');
+            headGrad.addColorStop(1, '#e2e8f0');
+            ctx.fillStyle = headGrad;
             ctx.beginPath();
-            ctx.ellipse(0, 0, 6, 5, 0, 0, Math.PI * 2);
+            ctx.ellipse(0, 0, 6.5, 5.5, 0, 0, Math.PI * 2);
             ctx.fill();
+
+            // ピンクのお鼻周り
+            ctx.fillStyle = '#f9a8d4';
+            ctx.beginPath();
+            ctx.ellipse(3, 1, 3.8, 2.8, 0, 0, Math.PI * 2);
+            ctx.fill();
+
+            // つぶらな瞳
+            ctx.fillStyle = '#1e293b';
+            ctx.beginPath();
+            ctx.arc(1, -2, 1.1, 0, Math.PI * 2);
+            ctx.fill();
+
+            // 小さなツノ
+            ctx.fillStyle = '#fbbf24';
+            ctx.beginPath();
+            ctx.arc(-2, -5, 1.6, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.restore();
+            ctx.restore();
+        }
+
+        // クレイ（粘土）風ぷっくりにわとり
+        function drawFullBodyChicken(cx, cy, scale, frame, facing) {
+            ctx.save();
+            ctx.translate(cx, cy);
+            ctx.scale(scale * facing, scale);
+
+            const bob = Math.sin(frame * 0.15) * 1.5;
+            const wingFlap = Math.sin(frame * 0.25) * 0.2;
+
+            // 影
+            ctx.fillStyle = 'rgba(15, 23, 42, 0.14)';
+            ctx.beginPath();
+            ctx.ellipse(0, 5, 8.5, 3.5, 0, 0, Math.PI * 2);
+            ctx.fill();
+
+            // 足
+            ctx.strokeStyle = '#f59e0b';
+            ctx.lineCap = 'round';
+            ctx.lineWidth = 1.8;
+            ctx.beginPath();
+            ctx.moveTo(-2, 0); ctx.lineTo(-2, 5);
+            ctx.moveTo(2, 0); ctx.lineTo(2, 5);
             ctx.stroke();
 
-            // Pink Snout
+            // しっぽ羽
+            ctx.fillStyle = '#fef3c7';
+            ctx.beginPath();
+            ctx.ellipse(-8, -6 + bob, 4, 3, -0.5, 0, Math.PI * 2);
+            ctx.fill();
+
+            // ぷっくりボディ
+            const bodyGrad = ctx.createRadialGradient(-1, -7 + bob, 1.5, 0, -4 + bob, 9);
+            bodyGrad.addColorStop(0, '#ffffff');
+            bodyGrad.addColorStop(1, '#f1f5f9');
+            ctx.fillStyle = bodyGrad;
+            ctx.beginPath();
+            ctx.ellipse(0, -4 + bob, 8.5, 6.8, 0, 0, Math.PI * 2);
+            ctx.fill();
+
+            // 羽
+            ctx.save();
+            ctx.translate(0, -4 + bob);
+            ctx.rotate(wingFlap);
+            ctx.fillStyle = '#fde68a';
+            ctx.beginPath();
+            ctx.ellipse(-1, 0, 4.5, 3, 0.2, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+
+            // 頭
+            ctx.save();
+            ctx.translate(6, -10 + bob);
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath();
+            ctx.arc(0, 0, 4.8, 0, Math.PI * 2);
+            ctx.fill();
+
+            // トサカ
+            ctx.fillStyle = '#fb7185';
+            ctx.beginPath();
+            ctx.arc(-1, -4.5, 1.9, 0, Math.PI * 2);
+            ctx.arc(1.2, -4.2, 1.7, 0, Math.PI * 2);
+            ctx.fill();
+
+            // くちばし
+            ctx.fillStyle = '#fbbf24';
+            ctx.beginPath();
+            ctx.moveTo(4, -1);
+            ctx.lineTo(7.5, 0.5);
+            ctx.lineTo(4, 2);
+            ctx.closePath();
+            ctx.fill();
+
+            // 瞳
+            ctx.fillStyle = '#1e293b';
+            ctx.beginPath();
+            ctx.arc(1.5, -1, 1, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.restore();
+            ctx.restore();
+        }
+
+        // クレイ（粘土）風ぷっくりぶたさん
+        function drawFullBodyPig(cx, cy, scale, frame, facing) {
+            ctx.save();
+            ctx.translate(cx, cy);
+            ctx.scale(scale * facing, scale);
+
+            const wiggle = Math.sin(frame * 0.2) * 3;
+
+            // 影
+            ctx.fillStyle = 'rgba(15, 23, 42, 0.14)';
+            ctx.beginPath();
+            ctx.ellipse(0, 5, 10, 4, 0, 0, Math.PI * 2);
+            ctx.fill();
+
+            // くるりんしっぽ
+            ctx.strokeStyle = '#f472b6';
+            ctx.lineCap = 'round';
+            ctx.lineWidth = 1.8;
+            ctx.beginPath();
+            ctx.arc(-10, -5 + wiggle, 2.5, 0, Math.PI * 1.5);
+            ctx.stroke();
+
+            // ぷっくりピンクの体
+            const pigGrad = ctx.createRadialGradient(-2, -7, 2, 0, -4, 11);
+            pigGrad.addColorStop(0, '#fce7f3');
+            pigGrad.addColorStop(1, '#f9a8d4');
+            ctx.fillStyle = pigGrad;
+            ctx.beginPath();
+            ctx.ellipse(0, -4, 10.5, 7.5, 0, 0, Math.PI * 2);
+            ctx.fill();
+
+            // 丸い足
             ctx.fillStyle = '#f472b6';
             ctx.beginPath();
-            ctx.ellipse(3, 1, 3.5, 2.5, 0, 0, Math.PI * 2);
+            ctx.roundRect(-6, 2, 2.8, 4, 1.4);
+            ctx.roundRect(-2, 2, 2.8, 4, 1.4);
+            ctx.roundRect(2, 2, 2.8, 4, 1.4);
+            ctx.roundRect(6, 2, 2.8, 4, 1.4);
             ctx.fill();
 
-            // Eyes
-            ctx.fillStyle = '#0f172a';
+            // 頭
+            ctx.save();
+            ctx.translate(7, -7);
+            ctx.fillStyle = '#fbcfe8';
             ctx.beginPath();
-            ctx.arc(1, -2, 1, 0, Math.PI * 2);
+            ctx.arc(0, 0, 5.4, 0, Math.PI * 2);
             ctx.fill();
 
-            // Horns
-            ctx.fillStyle = '#f59e0b';
+            // お鼻
+            ctx.fillStyle = '#f472b6';
             ctx.beginPath();
-            ctx.arc(-2, -5, 1.5, 0, Math.PI * 2);
+            ctx.ellipse(3, 1, 3.2, 2.4, 0, 0, Math.PI * 2);
+            ctx.fill();
+
+            // 鼻の穴
+            ctx.fillStyle = '#be185d';
+            ctx.beginPath();
+            ctx.arc(2.5, 1, 0.65, 0, Math.PI * 2);
+            ctx.arc(4, 1, 0.65, 0, Math.PI * 2);
+            ctx.fill();
+
+            // 瞳
+            ctx.fillStyle = '#1e293b';
+            ctx.beginPath();
+            ctx.arc(0, -1.5, 1, 0, Math.PI * 2);
+            ctx.fill();
+
+            // たれ耳
+            ctx.fillStyle = '#f472b6';
+            ctx.beginPath();
+            ctx.ellipse(-2, -4, 2.2, 3.2, -0.4, 0, Math.PI * 2);
             ctx.fill();
 
             ctx.restore();
@@ -804,63 +1349,114 @@
             ctx.translate(cx, cy);
             ctx.scale(scale * facing, scale);
 
-            const peck = Math.sin(frame * 0.2) * 2;
+            const bob = Math.sin(frame * 0.15) * 1.5;
+            const wingFlap = Math.sin(frame * 0.25) * 0.2;
 
-            // Body
-            ctx.fillStyle = '#ffffff';
+            // Legs
+            ctx.strokeStyle = '#f59e0b';
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.moveTo(-2, 0); ctx.lineTo(-2, 5);
+            ctx.moveTo(2, 0); ctx.lineTo(2, 5);
+            ctx.stroke();
+
+            // Tail Feathers
+            ctx.fillStyle = '#fef3c7';
             ctx.strokeStyle = '#d97706';
             ctx.lineWidth = 1;
             ctx.beginPath();
-            ctx.ellipse(0, -4, 8, 6, 0, 0, Math.PI * 2);
+            ctx.ellipse(-8, -6 + bob, 4, 3, -0.5, 0, Math.PI * 2);
             ctx.fill();
             ctx.stroke();
 
-            // Tail feathers
-            ctx.fillStyle = '#f59e0b';
-            ctx.beginPath();
-            ctx.ellipse(-7, -7, 3, 5, -0.4, 0, Math.PI * 2);
-            ctx.fill();
-
-            // Legs
-            ctx.strokeStyle = '#d97706';
+            // Body
+            ctx.fillStyle = '#ffffff';
+            ctx.strokeStyle = '#cbd5e1';
             ctx.lineWidth = 1.2;
             ctx.beginPath();
-            ctx.moveTo(-2, 1); ctx.lineTo(-2, 5);
-            ctx.moveTo(2, 1); ctx.lineTo(2, 5);
+            ctx.ellipse(0, -4 + bob, 8.5, 6.5, 0, 0, Math.PI * 2);
+            ctx.fill();
             ctx.stroke();
 
-            // Head & Comb
+            // Wing
             ctx.save();
-            ctx.translate(5, -8 + peck);
-
-            // Red Comb
-            ctx.fillStyle = '#ef4444';
+            ctx.translate(0, -4 + bob);
+            ctx.rotate(wingFlap);
+            ctx.fillStyle = '#fef3c7';
             ctx.beginPath();
-            ctx.arc(0, -5, 2, 0, Math.PI * 2);
-            ctx.arc(2, -4, 1.8, 0, Math.PI * 2);
+            ctx.ellipse(-1, 0, 4.5, 3, 0.2, 0, Math.PI * 2);
             ctx.fill();
+            ctx.stroke();
+            ctx.restore();
 
             // Head
+            ctx.save();
+            ctx.translate(6, -10 + bob);
             ctx.fillStyle = '#ffffff';
             ctx.beginPath();
             ctx.arc(0, 0, 4.5, 0, Math.PI * 2);
             ctx.fill();
             ctx.stroke();
 
-            // Beak
+            // Red Comb (トサカ)
+            ctx.fillStyle = '#ef4444';
+            ctx.beginPath();
+            ctx.arc(-1, -4.5, 1.8, 0, Math.PI * 2);
+            ctx.arc(1.2, -4.2, 1.6, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Beak (くちばし)
             ctx.fillStyle = '#f59e0b';
             ctx.beginPath();
-            ctx.moveTo(3, -1); ctx.lineTo(7, 1); ctx.lineTo(3, 2);
+            ctx.moveTo(4, -1);
+            ctx.lineTo(7.5, 0.5);
+            ctx.lineTo(4, 2);
             ctx.closePath();
+            ctx.fill();
+
+            // Wattle (肉垂)
+            ctx.fillStyle = '#ef4444';
+            ctx.beginPath();
+            ctx.arc(3.5, 2.8, 1.3, 0, Math.PI * 2);
             ctx.fill();
 
             // Eye
             ctx.fillStyle = '#0f172a';
             ctx.beginPath();
-            ctx.arc(1, -1, 0.9, 0, Math.PI * 2);
+            ctx.arc(1.5, -1, 0.9, 0, Math.PI * 2);
             ctx.fill();
 
             ctx.restore();
+            ctx.restore();
+        }
+
+        // 足元の産みたてタマゴ描画
+        function drawNestEggs(cx, cy, zoom) {
+            ctx.save();
+            ctx.translate(cx, cy);
+            ctx.scale(zoom, zoom);
+
+            // わら（巣）
+            ctx.fillStyle = '#f59e0b';
+            ctx.beginPath();
+            ctx.ellipse(0, 2, 10, 4, 0, 0, Math.PI * 2);
+            ctx.fill();
+
+            // タマゴ2個
+            ctx.fillStyle = '#fffbeb';
+            ctx.strokeStyle = '#d97706';
+            ctx.lineWidth = 1;
+            
+            ctx.beginPath();
+            ctx.ellipse(-3, 0, 3.2, 4.2, -0.2, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+
+            ctx.beginPath();
+            ctx.ellipse(3, 0, 3.2, 4.2, 0.2, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+
             ctx.restore();
         }
 
@@ -938,7 +1534,7 @@
 
             if (tile.animal.state === 'producing') {
                 const elapsed = (Date.now() - tile.animal.startTime) / 1000;
-                const duration = tile.animal.duration || 6;
+                const duration = tile.animal.duration || 3;
 
                 if (elapsed >= duration) {
                     tile.animal.state = 'ready';
@@ -974,6 +1570,10 @@
                 ctx.font = `${24 * camera.zoom}px sans-serif`;
                 ctx.textAlign = 'center';
                 ctx.fillText(readyIcon, x, y - 20 * camera.zoom + bounceY);
+
+                ctx.font = `bold ${10 * camera.zoom}px sans-serif`;
+                ctx.fillStyle = '#b45309';
+                ctx.fillText(`タップで収穫！`, x, y - 40 * camera.zoom + bounceY);
             } else if (!tile.animal.state || tile.animal.state === 'idle') {
                 const pulse = Math.sin(gameFrame * 0.1) * 2;
                 ctx.font = `bold ${11 * camera.zoom}px sans-serif`;
@@ -1062,25 +1662,25 @@
             const armAngle = isCelebrating ? -120 : (isWalking ? Math.cos(animCycle * 2.5) * 15 : Math.sin(animCycle) * 4);
             const earFlop = isWalking ? Math.sin(animCycle * 2.5) * 8 : Math.sin(animCycle) * 2;
 
-            // Shadow
-            ctx.fillStyle = 'rgba(0, 0, 0, 0.18)';
+            // やわらかいクレイ風シャドウ
+            ctx.fillStyle = 'rgba(15, 23, 42, 0.16)';
             ctx.beginPath();
             ctx.ellipse(0, 4, 13, 5, 0, 0, Math.PI * 2);
             ctx.fill();
 
-            // Tail
+            // ぷっくりしっぽ
             ctx.fillStyle = palette.body;
             ctx.beginPath();
             ctx.arc(-9, -12 - bounce, 5.5, 0, Math.PI * 2);
             ctx.fill();
 
-            // Legs
+            // 足（輪郭線なしのクレイ質感）
             ctx.save();
             ctx.translate(-4, -6 - bounce);
             ctx.rotate((-legAngle) * Math.PI / 180);
             ctx.fillStyle = palette.body;
             ctx.beginPath();
-            ctx.ellipse(0, 6, 3.5, 6, 0, 0, Math.PI * 2);
+            ctx.ellipse(0, 6, 3.8, 6.2, 0, 0, Math.PI * 2);
             ctx.fill();
             ctx.restore();
 
@@ -1089,121 +1689,110 @@
             ctx.rotate((legAngle) * Math.PI / 180);
             ctx.fillStyle = palette.body;
             ctx.beginPath();
-            ctx.ellipse(0, 6, 3.8, 6.5, 0, 0, Math.PI * 2);
+            ctx.ellipse(0, 6, 4, 6.6, 0, 0, Math.PI * 2);
             ctx.fill();
-            ctx.strokeStyle = palette.stroke;
-            ctx.lineWidth = 1;
-            ctx.stroke();
             ctx.restore();
 
-            // Torso
-            ctx.fillStyle = palette.body;
+            // ぷっくり胴体（立体グラデーション）
+            const torsoGrad = ctx.createRadialGradient(-3, -21 - bounce, 2, 0, -17 - bounce, 14);
+            torsoGrad.addColorStop(0, palette.body);
+            torsoGrad.addColorStop(1, palette.stroke);
+            ctx.fillStyle = torsoGrad;
             ctx.beginPath();
-            ctx.ellipse(0, -17 - bounce, 12, 14, 0, 0, Math.PI * 2);
+            ctx.ellipse(0, -17 - bounce, 12.2, 14.2, 0, 0, Math.PI * 2);
             ctx.fill();
-            ctx.strokeStyle = palette.stroke;
-            ctx.lineWidth = 1.2;
-            ctx.stroke();
 
-            // Belly Patch
+            // お腹パッチ
             ctx.fillStyle = palette.innerEar;
             ctx.beginPath();
             ctx.ellipse(1, -16 - bounce, 6.5, 8.5, 0, 0, Math.PI * 2);
             ctx.fill();
 
-            // Arms
+            // 腕
             ctx.save();
             ctx.translate(6, -18 - bounce);
             ctx.rotate((armAngle) * Math.PI / 180);
             ctx.fillStyle = palette.body;
             ctx.beginPath();
-            ctx.ellipse(0, 4, 3, 5, 0, 0, Math.PI * 2);
+            ctx.ellipse(0, 4, 3.2, 5.2, 0, 0, Math.PI * 2);
             ctx.fill();
-            ctx.strokeStyle = palette.stroke;
-            ctx.lineWidth = 1;
-            ctx.stroke();
             ctx.restore();
 
-            // Head & Ears
+            // 頭＆お耳
             ctx.save();
             ctx.translate(0, -32 - bounce);
 
-            // Left Ear
+            // 左耳
             ctx.save();
             ctx.translate(-4, -8);
             ctx.rotate((-10 + earFlop) * Math.PI / 180);
             ctx.fillStyle = palette.body;
             ctx.beginPath();
-            ctx.ellipse(0, -11, 4, 12, 0, 0, Math.PI * 2);
+            ctx.ellipse(0, -11, 4.2, 12.2, 0, 0, Math.PI * 2);
             ctx.fill();
-            ctx.strokeStyle = palette.stroke;
-            ctx.lineWidth = 1;
-            ctx.stroke();
             ctx.fillStyle = palette.innerEar;
             ctx.beginPath();
-            ctx.ellipse(0, -10, 2, 9, 0, 0, Math.PI * 2);
+            ctx.ellipse(0, -10, 2.1, 9, 0, 0, Math.PI * 2);
             ctx.fill();
             ctx.restore();
 
-            // Right Ear
+            // 右耳
             ctx.save();
             ctx.translate(4, -8);
             ctx.rotate((10 - earFlop) * Math.PI / 180);
             ctx.fillStyle = palette.body;
             ctx.beginPath();
-            ctx.ellipse(0, -11, 4, 12, 0, 0, Math.PI * 2);
+            ctx.ellipse(0, -11, 4.2, 12.2, 0, 0, Math.PI * 2);
             ctx.fill();
-            ctx.strokeStyle = palette.stroke;
-            ctx.lineWidth = 1;
-            ctx.stroke();
             ctx.fillStyle = palette.innerEar;
             ctx.beginPath();
-            ctx.ellipse(0, -10, 2, 9, 0, 0, Math.PI * 2);
+            ctx.ellipse(0, -10, 2.1, 9, 0, 0, Math.PI * 2);
             ctx.fill();
             ctx.restore();
 
-            // Head Base
-            ctx.fillStyle = palette.body;
+            // 顔のベース（ぷっくりグラデーション）
+            const headGrad = ctx.createRadialGradient(-3, -3, 2, 0, 0, 12);
+            headGrad.addColorStop(0, palette.body);
+            headGrad.addColorStop(1, palette.stroke);
+            ctx.fillStyle = headGrad;
             ctx.beginPath();
-            ctx.ellipse(0, 0, 11.5, 10.5, 0, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.strokeStyle = palette.stroke;
-            ctx.lineWidth = 1.2;
-            ctx.stroke();
-
-            // Eyes
-            ctx.fillStyle = palette.body === '#1e293b' ? '#ffffff' : '#0f172a';
-            ctx.beginPath();
-            ctx.ellipse(4, -2, 2.2, 3, 0, 0, Math.PI * 2);
-            ctx.ellipse(-3, -2, 2.2, 3, 0, 0, Math.PI * 2);
+            ctx.ellipse(0, 0, 11.8, 10.8, 0, 0, Math.PI * 2);
             ctx.fill();
 
-            // Sparkles
+            // 目
+            ctx.fillStyle = palette.body === '#1e293b' ? '#ffffff' : '#1e293b';
+            ctx.beginPath();
+            ctx.ellipse(4, -2, 2.3, 3.1, 0, 0, Math.PI * 2);
+            ctx.ellipse(-3, -2, 2.3, 3.1, 0, 0, Math.PI * 2);
+            ctx.fill();
+
+            // ハイライト
             ctx.fillStyle = '#FFFFFF';
             ctx.beginPath();
-            ctx.arc(4.8, -3, 0.9, 0, Math.PI * 2);
-            ctx.arc(-2.2, -3, 0.9, 0, Math.PI * 2);
+            ctx.arc(4.8, -3, 1, 0, Math.PI * 2);
+            ctx.arc(-2.2, -3, 1, 0, Math.PI * 2);
             ctx.fill();
 
-            // Nose
+            // お鼻
             ctx.fillStyle = palette.nose || '#f43f5e';
             ctx.beginPath();
-            ctx.ellipse(0.5, 1, 1.2, 1, 0, 0, Math.PI * 2);
+            ctx.ellipse(0.5, 1, 1.3, 1.1, 0, 0, Math.PI * 2);
             ctx.fill();
 
-            // Mouth
+            // お口
             ctx.strokeStyle = palette.body === '#1e293b' ? '#cbd5e1' : '#64748b';
-            ctx.lineWidth = 1;
+            ctx.lineCap = 'round';
+            ctx.lineWidth = 1.2;
             ctx.beginPath();
             ctx.moveTo(0.5, 2); ctx.lineTo(-1.5, 3.8);
             ctx.moveTo(0.5, 2); ctx.lineTo(2.5, 3.8);
             ctx.stroke();
 
-            // Cheeks
-            ctx.fillStyle = 'rgba(251, 113, 133, 0.45)';
+            // ほっぺ
+            ctx.fillStyle = 'rgba(251, 113, 133, 0.5)';
             ctx.beginPath();
-            ctx.ellipse(6, 1, 3, 2, 0, 0, Math.PI * 2);
-            ctx.ellipse(-5, 1, 3, 2, 0, 0, Math.PI * 2);
+            ctx.ellipse(6, 1, 3.2, 2.1, 0, 0, Math.PI * 2);
+            ctx.ellipse(-5, 1, 3.2, 2.1, 0, 0, Math.PI * 2);
             ctx.fill();
 
             ctx.restore();
@@ -1221,7 +1810,181 @@
             return false;
         }
 
+        // POPOVER & TILE INTERACTION HELPERS
+        function showTilePopover(clientX, clientY, htmlContent) {
+            const popover = document.getElementById('tile-action-popover');
+            popover.innerHTML = htmlContent;
+            
+            // Keep popover within screen bounds
+            const clampedX = Math.max(95, Math.min(window.innerWidth - 95, clientX));
+            const clampedY = Math.max(110, Math.min(window.innerHeight - 20, clientY - 12));
+            
+            popover.style.left = `${clampedX}px`;
+            popover.style.top = `${clampedY}px`;
+            popover.classList.remove('hidden');
+        }
+
+        function hideTilePopover() {
+            const popover = document.getElementById('tile-action-popover');
+            if (popover) popover.classList.add('hidden');
+        }
+
+        function expandWaterTile(r, c) {
+            const cost = 80;
+            if (gameState.coins >= cost) {
+                addCoins(-cost);
+                gameState.grid[r][c].type = 'grass';
+                addExp(10);
+                playSFX('levelup');
+                playerRabbit.actionAnimTimer = 25;
+                showToast('🏝️ 新しい土地を開拓しました！', window.innerWidth / 2, window.innerHeight / 3);
+                hideTilePopover();
+            } else {
+                showToast('⚠️ コインが足りません (80🪙必要)', window.innerWidth / 2, window.innerHeight / 3);
+            }
+        }
+
+        function handleAnimalTile(r, c, productKey, defaultFeedKey, title, productLabel, clientX, clientY) {
+            const tile = gameState.grid[r][c];
+            if (!tile.animal) {
+                tile.animal = { state: 'idle' };
+            }
+
+            // ワンタップで即収穫できる状態の場合
+            if (tile.animal.state === 'ready') {
+                collectAnimalProduct(r, c, productKey);
+                return;
+            }
+
+            // 生産中の場合は残り時間を表示
+            if (tile.animal.state === 'producing') {
+                const elapsed = (Date.now() - tile.animal.startTime) / 1000;
+                const duration = tile.animal.duration || 6;
+                const remain = Math.max(1, Math.ceil(duration - elapsed));
+                showToast(`⏳ ${productLabel}を準備中... あと${remain}秒`, clientX, clientY);
+                hideTilePopover();
+                return;
+            }
+
+            // エサやりメニューを表示
+            let feedButtons = '';
+            const feedOptions = tile.building === 'chicken_coop' ? ['wheat', 'carrot'] : [defaultFeedKey];
+            
+            feedOptions.forEach(feedKey => {
+                const feedDef = ITEMS[feedKey];
+                const have = gameState.inventory[feedKey] || 0;
+                feedButtons += `
+                    <button onclick="feedAnimal(${r}, ${c}, '${feedKey}')" ${have <= 0 ? 'disabled' : ''}
+                        class="w-full py-1.5 px-2.5 rounded-xl font-black text-xs shadow transition flex items-center justify-between ${have > 0 ? 'bg-amber-400 hover:bg-amber-500 text-amber-950 active:scale-95' : 'bg-slate-200 text-slate-400 cursor-not-allowed'}">
+                        <span>${feedDef.icon} ${feedDef.name}をあげる</span>
+                        <span class="text-[10px]">(所持: ${have})</span>
+                    </button>
+                `;
+            });
+
+            showTilePopover(clientX, clientY, `
+                <div class="text-xs font-black text-amber-950 mb-1">${title}</div>
+                <div class="text-[10px] font-bold text-slate-600 mb-1.5">${productLabel}がもらえます</div>
+                <div class="flex flex-col space-y-1.5 mb-2">
+                    ${feedButtons}
+                </div>
+                <div class="flex space-x-1">
+                    <button onclick="startMovingBuilding(${r}, ${c})" class="flex-1 bg-sky-100 hover:bg-sky-200 text-sky-900 font-extrabold text-[10px] py-1.5 rounded-xl border border-sky-300 transition">
+                        🚚 移動する
+                    </button>
+                    <button onclick="removeBuildingOrSoil(${r}, ${c})" class="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-extrabold text-[10px] py-1.5 rounded-xl border border-slate-300 transition">
+                        🧹 片付ける
+                    </button>
+                </div>
+            `);
+        }
+
+        function startMovingBuilding(r, c) {
+            const tile = gameState.grid[r][c];
+            const rootR = tile.isSubTile ? tile.parentR : r;
+            const rootC = tile.isSubTile ? tile.parentC : c;
+            const rootTile = gameState.grid[rootR][rootC];
+
+            gameState.movingBuilding = {
+                fromR: rootR,
+                fromC: rootC,
+                buildingId: rootTile.building,
+                animal: rootTile.animal ? { ...rootTile.animal } : null,
+                crop: rootTile.crop ? { ...rootTile.crop } : null
+            };
+            gameState.buildingToPlace = null;
+            hideTilePopover();
+            playSFX('pop');
+            const bName = rootTile.building === 'plot' ? '畑' : (BUILDINGS[rootTile.building]?.name || '施設');
+            showToast(`🚚 「${bName}」の移動先の芝生をタップしてください！`, window.innerWidth / 2, window.innerHeight / 3);
+        }
+
+        function feedAnimal(r, c, feedKey) {
+            const tile = gameState.grid[r][c];
+            if ((gameState.inventory[feedKey] || 0) > 0) {
+                gameState.inventory[feedKey] -= 1;
+                tile.animal = {
+                    state: 'producing',
+                    startTime: Date.now(),
+                    duration: 3
+                };
+                playSFX('pop');
+                playerRabbit.actionAnimTimer = 20;
+                showToast(`🌾 エサをあげました！ (3秒で完成)`, window.innerWidth / 2, window.innerHeight / 3);
+                hideTilePopover();
+            } else {
+                showToast(`⚠️ エサが足りません`, window.innerWidth / 2, window.innerHeight / 3);
+            }
+        }
+
+        function collectAnimalProduct(r, c, productKey) {
+            const tile = gameState.grid[r][c];
+            if (tile.animal && tile.animal.state === 'ready') {
+                const itemDef = ITEMS[productKey];
+                gameState.inventory[productKey] = (gameState.inventory[productKey] || 0) + 1;
+                tile.animal.state = 'idle';
+                addExp(6);
+                addCoins(2);
+                playSFX('harvest');
+                playerRabbit.actionAnimTimer = 25;
+                renderCatOrders();
+                showToast(`+1 ${itemDef.icon} ${itemDef.name}を収穫しました！`, window.innerWidth / 2, window.innerHeight / 3);
+                hideTilePopover();
+            }
+        }
+
+        // カメラドラッグ移動＆ズームイベント
+        canvas.addEventListener('pointerdown', (e) => {
+            isDragging = true;
+            dragMoved = false;
+            dragStart = { x: e.clientX - camera.x, y: e.clientY - camera.y };
+        });
+
+        window.addEventListener('pointermove', (e) => {
+            if (!isDragging) return;
+            const nx = e.clientX - dragStart.x;
+            const ny = e.clientY - dragStart.y;
+            if (Math.hypot(nx - camera.x, ny - camera.y) > 6) {
+                dragMoved = true;
+                camera.x = nx;
+                camera.y = ny;
+                hideTilePopover();
+            }
+        });
+
+        window.addEventListener('pointerup', () => {
+            isDragging = false;
+        });
+
+        canvas.addEventListener('wheel', (e) => {
+            e.preventDefault();
+            const zoomFactor = e.deltaY < 0 ? 1.08 : 0.92;
+            camera.zoom = Math.max(0.6, Math.min(1.6, camera.zoom * zoomFactor));
+            hideTilePopover();
+        }, { passive: false });
+
         canvas.addEventListener('click', (e) => {
+            if (dragMoved) return;
             const rect = canvas.getBoundingClientRect();
             const clickX = e.clientX - rect.left;
             const clickY = e.clientY - rect.top;
@@ -1235,30 +1998,61 @@
             }
 
             const tile = gameState.grid[r][c];
-            selectedTile = { r, c };
+            // 2x2小屋のサブタイルをタップした場合は親タイル（左上）を操作対象にする
+            const targetR = tile.isSubTile ? tile.parentR : r;
+            const targetC = tile.isSubTile ? tile.parentC : c;
+            const targetTile = gameState.grid[targetR][targetC];
+
+            selectedTile = { r: targetR, c: targetC };
 
             playerRabbit.targetR = r;
             playerRabbit.targetC = c;
             playSFX('pop');
 
+            // 施設・小屋の移動モード
+            if (gameState.movingBuilding) {
+                const mv = gameState.movingBuilding;
+                // 元の場所を一時クリアして配置可能か判定
+                const savedAnimal = mv.animal;
+                const savedCrop = mv.crop;
+                clearBuildingAt(mv.fromR, mv.fromC);
+
+                if (canPlaceBuilding(r, c, mv.buildingId)) {
+                    placeLargeBuilding(r, c, mv.buildingId, savedAnimal);
+                    if (savedCrop) gameState.grid[r][c].crop = savedCrop;
+                    showToast(`✨ 移動しました！`, clickX, clickY);
+                    playerRabbit.actionAnimTimer = 25;
+                    playSFX('harvest');
+                } else {
+                    // 置けない場所なら元の位置に戻す
+                    placeLargeBuilding(mv.fromR, mv.fromC, mv.buildingId, savedAnimal);
+                    if (savedCrop) gameState.grid[mv.fromR][mv.fromC].crop = savedCrop;
+                    showToast(`⚠️ そこには移動できません（広さが足りません）`, clickX, clickY);
+                }
+                gameState.movingBuilding = null;
+                hideTilePopover();
+                return;
+            }
+
             // Building / Facility Placement Mode
             if (gameState.buildingToPlace) {
-                if (tile.type === 'grass' && !tile.building) {
-                    tile.building = gameState.buildingToPlace;
+                if (canPlaceBuilding(r, c, gameState.buildingToPlace)) {
+                    placeLargeBuilding(r, c, gameState.buildingToPlace, { state: 'idle' });
                     showToast(`✨ ${BUILDINGS[gameState.buildingToPlace].name}を設置しました！`, clickX, clickY);
                     playerRabbit.actionAnimTimer = 25;
                     gameState.buildingToPlace = null;
                     hideTilePopover();
                     return;
                 } else {
-                    showToast(`⚠️ ここには建てられません`, clickX, clickY);
+                    showToast(`⚠️ ここには建てられません（広い芝生を選んでください）`, clickX, clickY);
+                    addCoins(BUILDINGS[gameState.buildingToPlace].price);
                     gameState.buildingToPlace = null;
                     return;
                 }
             }
 
             // Water Tile Expansion
-            if (tile.type === 'water') {
+            if (targetTile.type === 'water') {
                 if (isWaterAdjacentToGrass(r, c)) {
                     showTilePopover(e.clientX, e.clientY, `
                         <div class="text-xs font-black text-amber-950 mb-1">🌊 島を開拓しますか？</div>
@@ -1273,22 +2067,22 @@
             }
 
             // Direct Soil & Crop Actions (Empty Grass OR Soil Plot)
-            if (tile.type === 'grass' && (!tile.building || tile.building === 'plot')) {
-                if (tile.crop) {
-                    const elapsed = (Date.now() - tile.crop.plantedAt) / 1000;
-                    if (elapsed >= tile.crop.growTime) {
-                        const cropDef = ITEMS[tile.crop.id];
-                        gameState.inventory[tile.crop.id] = (gameState.inventory[tile.crop.id] || 0) + 2;
+            if (targetTile.type === 'grass' && (!targetTile.building || targetTile.building === 'plot')) {
+                if (targetTile.crop) {
+                    const elapsed = (Date.now() - targetTile.crop.plantedAt) / 1000;
+                    if (elapsed >= targetTile.crop.growTime) {
+                        const cropDef = ITEMS[targetTile.crop.id];
+                        gameState.inventory[targetTile.crop.id] = (gameState.inventory[targetTile.crop.id] || 0) + 2;
                         addExp(cropDef.exp || 3);
                         addCoins(1);
 
-                        tile.crop = null;
+                        targetTile.crop = null;
                         playSFX('harvest');
                         playerRabbit.actionAnimTimer = 25;
                         showToast(`+2 ${cropDef.icon} ${cropDef.name}`, clickX, clickY);
                         hideTilePopover();
                     } else {
-                        const remain = Math.ceil(tile.crop.growTime - elapsed);
+                        const remain = Math.ceil(targetTile.crop.growTime - elapsed);
                         showToast(`⏳ 成長中... あと${remain}秒`, clickX, clickY);
                         hideTilePopover();
                     }
@@ -1299,7 +2093,7 @@
                     `;
                     Object.values(ITEMS).filter(i => i.type === 'crop' && i.unlockLv <= gameState.level).forEach(seed => {
                         html += `
-                            <button onclick="plantSeed(${r}, ${c}, '${seed.id}')" class="bg-amber-100 hover:bg-amber-200 border border-amber-300 p-1.5 rounded-xl flex flex-col items-center transition active:scale-95 min-w-[48px]">
+                            <button onclick="plantSeed(${targetR}, ${targetC}, '${seed.id}')" class="bg-amber-100 hover:bg-amber-200 border border-amber-300 p-1.5 rounded-xl flex flex-col items-center transition active:scale-95 min-w-[48px]">
                                 <span class="text-base">${seed.icon}</span>
                                 <span class="text-[9px] font-black text-amber-900">${seed.name}</span>
                             </button>
@@ -1308,9 +2102,9 @@
                     html += `
                         </div>
                     `;
-                    if (tile.building === 'plot') {
+                    if (targetTile.building === 'plot') {
                         html += `
-                            <button onclick="removeBuildingOrSoil(${r}, ${c})" class="w-full bg-slate-100 hover:bg-slate-200 text-slate-700 font-extrabold text-[10px] py-1 rounded-xl border border-slate-300 transition">
+                            <button onclick="removeBuildingOrSoil(${targetR}, ${targetC})" class="w-full bg-slate-100 hover:bg-slate-200 text-slate-700 font-extrabold text-[10px] py-1 rounded-xl border border-slate-300 transition">
                                 🧹 芝生に戻す (片付ける)
                             </button>
                         `;
@@ -1321,33 +2115,45 @@
             }
 
             // Animal Buildings Popover
-            if (tile.building === 'cow_barn') {
-                handleAnimalTile(r, c, 'milk', 'wheat', '🐮 牛さんのお世話', '🥛 牛乳', e.clientX, e.clientY);
+            if (targetTile.building === 'cow_barn') {
+                handleAnimalTile(targetR, targetC, 'milk', 'wheat', '🐮 大きな牛さん小屋', '🥛 牛乳', e.clientX, e.clientY);
                 return;
             }
-            if (tile.building === 'chicken_coop') {
-                handleAnimalTile(r, c, 'egg', 'wheat', '🐔 にわとりのお世話', '🥚 たまご', e.clientX, e.clientY);
+            if (targetTile.building === 'chicken_coop') {
+                handleAnimalTile(targetR, targetC, 'egg', 'wheat', '🐔 大きなにわとり小屋', '🥚 たまご', e.clientX, e.clientY);
                 return;
             }
-            if (tile.building === 'pig_pen') {
-                handleAnimalTile(r, c, 'ham', 'carrot', '🐷 ぶたさんのお世話', '🥓 ハム', e.clientX, e.clientY);
+            if (targetTile.building === 'pig_pen') {
+                handleAnimalTile(targetR, targetC, 'ham', 'carrot', '🐷 大きなぶたさん小屋', '🥓 ハム', e.clientX, e.clientY);
                 return;
             }
 
             // Bakery / Kitchen Facility Actions
-            if (tile.building === 'bakery') {
-                openModal('recipe-modal');
-                hideTilePopover();
+            if (targetTile.building === 'bakery') {
+                showTilePopover(e.clientX, e.clientY, `
+                    <div class="text-xs font-black text-amber-950 mb-1.5">🥖 うさぎ厨房</div>
+                    <button onclick="openModal('recipe-modal'); hideTilePopover();" class="w-full bg-gradient-to-r from-rose-400 to-pink-500 text-white font-black text-xs py-1.5 rounded-xl shadow mb-1.5 transition active:scale-95">
+                        🍳 料理・加工をする
+                    </button>
+                    <button onclick="startMovingBuilding(${targetR}, ${targetC})" class="w-full bg-sky-100 hover:bg-sky-200 text-sky-900 font-extrabold text-[10px] py-1 rounded-xl border border-sky-300 transition">
+                        🚚 場所を移動する
+                    </button>
+                `);
                 return;
             }
 
             // Other decor buildings options
-            if (tile.building) {
+            if (targetTile.building) {
                 showTilePopover(e.clientX, e.clientY, `
-                    <div class="text-xs font-black text-amber-950 mb-1.5">${BUILDINGS[tile.building].name}</div>
-                    <button onclick="removeBuildingOrSoil(${r}, ${c})" class="w-full bg-slate-100 hover:bg-slate-200 text-slate-700 font-extrabold text-[10px] py-1 rounded-xl border border-slate-300 transition">
-                        🧹 施設を片付ける (撤去)
-                    </button>
+                    <div class="text-xs font-black text-amber-950 mb-1.5">${BUILDINGS[targetTile.building].name}</div>
+                    <div class="flex space-x-1">
+                        <button onclick="startMovingBuilding(${targetR}, ${targetC})" class="flex-1 bg-sky-100 hover:bg-sky-200 text-sky-900 font-extrabold text-[10px] py-1 rounded-xl border border-sky-300 transition">
+                            🚚 移動
+                        </button>
+                        <button onclick="removeBuildingOrSoil(${targetR}, ${targetC})" class="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-extrabold text-[10px] py-1 rounded-xl border border-slate-300 transition">
+                            🧹 片付ける
+                        </button>
+                    </div>
                 `);
                 return;
             }
@@ -1372,10 +2178,7 @@
         }
 
         function removeBuildingOrSoil(r, c) {
-            const tile = gameState.grid[r][c];
-            tile.building = null;
-            tile.crop = null;
-            tile.animal = null;
+            clearBuildingAt(r, c);
             playSFX('pop');
             showToast(`✨ きれいに片付けました`, window.innerWidth/2, window.innerHeight/3);
             hideTilePopover();
@@ -1602,6 +2405,176 @@
             playSFX('harvest');
             renderRecipes();
             showToast(`✨ ${craftDef.icon} ${craftDef.name}をつくりました！`, window.innerWidth/2, window.innerHeight/3);
+        }
+
+        let gameFrame = 0;
+
+        // メイン描画＆アニメーションループ
+        function renderGame() {
+            gameFrame++;
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // 1. 青い海とキラキラ波紋背景
+            drawOceanBackground();
+
+            // 2. 砂浜・土の崖・鮮やかな芝生・お散歩道の箱庭アイランドベース
+            drawHoshinoIslandBase();
+
+            const z = camera.zoom;
+
+            // 3. 奥から手前（r + c の昇順）に建物・作物・牧場動物・うさぎを描画
+            let renderables = [];
+
+            for (let r = 0; r < GRID_SIZE; r++) {
+                for (let c = 0; c < GRID_SIZE; c++) {
+                    const tile = gameState.grid[r][c];
+                    if (tile.type !== 'grass') continue;
+
+                    // 作物の描画予約
+                    if (tile.building === 'plot' && tile.crop) {
+                        renderables.push({
+                            depth: r + c + 0.1,
+                            draw: () => {
+                                const pos = isoToScreen(r, c);
+                                const cx = pos.x;
+                                const cy = pos.y + (TILE_HEIGHT / 2) * z;
+                                const elapsed = (Date.now() - tile.crop.plantedAt) / 1000;
+                                const progress = Math.min(1, elapsed / tile.crop.growTime);
+                                const cropDef = ITEMS[tile.crop.id];
+
+                                if (progress >= 1) {
+                                    const bounce = Math.sin(gameFrame * 0.16) * 3.5 * z;
+                                    ctx.font = `${22 * z}px sans-serif`;
+                                    ctx.textAlign = 'center';
+                                    ctx.fillText(cropDef.icon, cx, cy - 4 * z + bounce);
+                                    ctx.font = `bold ${9 * z}px sans-serif`;
+                                    ctx.fillStyle = '#065f46';
+                                    ctx.fillText('✨収穫OK', cx, cy - 22 * z + bounce);
+                                } else if (progress >= 0.5) {
+                                    ctx.font = `${15 * z}px sans-serif`;
+                                    ctx.textAlign = 'center';
+                                    ctx.fillText('🌿', cx, cy - 2 * z);
+                                } else {
+                                    ctx.font = `${13 * z}px sans-serif`;
+                                    ctx.textAlign = 'center';
+                                    ctx.fillText('🌱', cx, cy - 1 * z);
+                                }
+                            }
+                        });
+                    }
+
+                    // 建物・大きな牧場の描画予約
+                    if (tile.building && tile.building !== 'plot' && !tile.isSubTile) {
+                        const isLarge = LARGE_BUILDINGS.includes(tile.building);
+                        const depthOffset = isLarge ? 1.2 : 0.2;
+
+                        renderables.push({
+                            depth: r + c + depthOffset,
+                            draw: () => {
+                                if (isLarge) {
+                                    // 2x2牧場の中心座標を計算
+                                    const centerPos = isoToScreen(r + 0.5, c + 0.5);
+                                    const cx = centerPos.x;
+                                    const cy = centerPos.y + (TILE_HEIGHT / 2) * z;
+
+                                    if (tile.building === 'cow_barn') {
+                                        // 白柵の牛さん牧場（画像右上と同じ白柵＋緑牧草）
+                                        drawRanchPenBack(cx, cy, '#a3e635', '#ffffff');
+                                        drawFullBodyCow(cx - 12 * z, cy + 2 * z, 0.85 * z, gameFrame, 1);
+                                        drawFullBodyCow(cx + 12 * z, cy + 5 * z, 0.82 * z, gameFrame + 20, -1);
+                                        drawRanchPenFrontFence(cx, cy, '#ffffff');
+                                        renderAnimalStatus(tile, cx, cy - 18 * z, '🥛✨', '牛乳');
+                                    } else if (tile.building === 'chicken_coop') {
+                                        // 緑柵のにわとり牧場（画像右上と同じ緑柵＋白砂地）
+                                        drawRanchPenBack(cx, cy, '#fef3c7', '#16a34a');
+                                        drawFullBodyChicken(cx - 14 * z, cy + 2 * z, 0.9 * z, gameFrame, 1);
+                                        drawFullBodyChicken(cx + 12 * z, cy + 1 * z, 0.85 * z, gameFrame + 15, -1);
+                                        drawFullBodyChicken(cx, cy + 7 * z, 0.85 * z, gameFrame + 30, 1);
+                                        if (tile.animal && tile.animal.state === 'ready') {
+                                            drawNestEggs(cx - 2 * z, cy + 9 * z, z);
+                                        }
+                                        drawRanchPenFrontFence(cx, cy, '#16a34a');
+                                        renderAnimalStatus(tile, cx, cy - 18 * z, '🥚✨', 'たまご');
+                                    } else if (tile.building === 'pig_pen') {
+                                        // 黄色柵のぶたさん牧場（画像右上と同じ黄柵＋土グラウンド）
+                                        drawRanchPenBack(cx, cy, '#d97706', '#facc15');
+                                        drawFullBodyPig(cx - 13 * z, cy + 2 * z, 0.9 * z, gameFrame, 1);
+                                        drawFullBodyPig(cx + 12 * z, cy + 4 * z, 0.85 * z, gameFrame + 12, -1);
+                                        drawFullBodyPig(cx, cy + 8 * z, 0.85 * z, gameFrame + 25, 1);
+                                        drawRanchPenFrontFence(cx, cy, '#facc15');
+                                        renderAnimalStatus(tile, cx, cy - 18 * z, '🥓✨', 'ハム');
+                                    }
+                                } else {
+                                    const pos = isoToScreen(r, c);
+                                    const cx = pos.x;
+                                    const cy = pos.y + (TILE_HEIGHT / 2) * z;
+
+                                    if (tile.building === 'bakery') {
+                                        drawHoshinoBakeryComplex(cx, cy + 4 * z, z);
+                                    } else if (tile.building === 'flower_bed') {
+                                        drawHoshinoRoseCafe(cx, cy + 4 * z, z);
+                                    } else if (tile.building === 'windmill') {
+                                        drawHoshinoParkSwing(cx, cy + 4 * z, z);
+                                    }
+                                }
+                            }
+                        });
+                    }
+                }
+            }
+
+            // 5. プレイヤーうさぎ（あなた）の更新＆描画予約
+            updatePlayerMovement();
+            renderables.push({
+                depth: playerRabbit.r + playerRabbit.c + 0.35,
+                draw: () => {
+                    const pos = isoToScreen(playerRabbit.r, playerRabbit.c);
+                    const cx = pos.x;
+                    const cy = pos.y + (TILE_HEIGHT / 2) * z;
+                    const palette = RABBIT_COLORS[playerRabbit.colorKey] || RABBIT_COLORS.white;
+                    drawBipedalRabbit(
+                        cx, cy, 0.95 * z,
+                        playerRabbit.facing,
+                        playerRabbit.animCycle,
+                        playerRabbit.isWalking,
+                        playerRabbit.actionAnimTimer > 0,
+                        palette
+                    );
+                    // 主人公マーク
+                    ctx.font = `bold ${10 * z}px sans-serif`;
+                    ctx.fillStyle = '#be123c';
+                    ctx.textAlign = 'center';
+                    ctx.fillText('▼ あなた', cx, cy - 52 * z);
+                }
+            });
+
+            // 6. 仲間うさぎたちのAI更新＆描画予約
+            updateRabbitFriendsAI();
+            rabbitFriends.forEach(friend => {
+                renderables.push({
+                    depth: friend.r + friend.c + 0.35,
+                    draw: () => {
+                        const pos = isoToScreen(friend.r, friend.c);
+                        const cx = pos.x;
+                        const cy = pos.y + (TILE_HEIGHT / 2) * z;
+                        const palette = RABBIT_COLORS[friend.colorKey] || RABBIT_COLORS.brown;
+                        drawBipedalRabbit(
+                            cx, cy, 0.88 * z,
+                            friend.facing,
+                            friend.animCycle,
+                            friend.isWalking,
+                            false,
+                            palette
+                        );
+                    }
+                });
+            });
+
+            // 奥行き順にソートして一括描画
+            renderables.sort((a, b) => a.depth - b.depth);
+            renderables.forEach(item => item.draw());
+
+            requestAnimationFrame(renderGame);
         }
 
         window.onload = function() {
